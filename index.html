@@ -24,7 +24,7 @@
         .tag-filter.selected { transform:scale(1.05); box-shadow:0 0 0 2px #3b82f6; }
         .subtask-item:hover .delete-subtask-btn { opacity:1; }
         .timer-btn.active,.view-btn.active { background-color:#3b82f6; color:white; }
-        #notification-toast { transition:transform .5s,opacity .5s; }
+        #notification-toast { transition:transform .5s,opacity .5s; pointer-events:none; } /* invisible o no, nunca debe tapar los botones de los formularios */
         #time-now-line { pointer-events:none; z-index:30; transition:top .5s; }
         .repetitive-item:hover { background-color:#f9fafb; }
         #fb-status.connecting { background-color:#fef3c7;color:#92400e;border-color:#fcd34d; }
@@ -796,10 +796,12 @@ document.addEventListener('DOMContentLoaded',()=>{
     const getLastComment=t=>{const c=t&&t.comments;return(Array.isArray(c)&&c.length)?c[c.length-1]:null;};
     const genId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
     const commentKey=c=>c.id||`${c.date}|${c.text}`; // identifica un comentario (los antiguos no tienen id)
+    // Todo comentario nuevo se crea con 'date' (fecha y hora de registro, no cambia al editarlo). Los antiguos sin fecha lo indican.
+    const fmtCommentDate=iso=>{const d=iso?new Date(iso):null;return(d&&!isNaN(d))?d.toLocaleString('es-CO',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'';};
     const commentMeta=c=>{
-        const d=c.date?new Date(c.date):null;
-        const when=(d&&!isNaN(d))?d.toLocaleString('es-CO',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
-        return[when,(c.progress!=null?`avance ${c.progress}%`:''),(c.editedAt?'editado':'')].filter(Boolean).join(' · ');
+        const when=fmtCommentDate(c.date);
+        const ed=c.editedAt?`editado ${fmtCommentDate(c.editedAt)}`.trim():'';
+        return[when?`Registrado: ${when}`:'Sin fecha de registro',(c.progress!=null?`avance ${c.progress}%`:''),ed].filter(Boolean).join(' · ');
     };
     const commentTipHtml=c=>{
         const meta=commentMeta(c);
@@ -2704,24 +2706,23 @@ document.addEventListener('DOMContentLoaded',()=>{
         }
     };
 
-    // ── Solicitud de sincronización cada hora laboral (7 a. m. – 5 p. m.) ──────────────────
-    // Se pregunta una vez por hora (7:00, 8:00 ... 17:00) si desde el inicio de esa hora no se ha sincronizado.
-    // Solo si Google Calendar ya se conectó alguna vez. "Más tarde" o sincronizar dan por atendida esa hora.
-    const GCAL_PROMPT_FROM_HOUR = 7, GCAL_PROMPT_TO_HOUR = 17;
+    // ── Solicitud de sincronización cada 4 horas (solo en horario laboral 7 a. m. – 5 p. m.) ────────
+    // Se pregunta cuando han pasado 4 h o más desde la última sincronización. "Más tarde" también espera 4 h.
+    // Solo si Google Calendar ya se conectó alguna vez.
+    const GCAL_PROMPT_FROM_HOUR = 7, GCAL_PROMPT_TO_HOUR = 17, GCAL_PROMPT_EVERY_MS = 4 * 3600 * 1000;
     const checkGcalSyncPrompt = () => {
         const now = new Date(), h = now.getHours();
         if (h < GCAL_PROMPT_FROM_HOUR || h > GCAL_PROMPT_TO_HOUR) return;
         if (!localStorage.getItem('gcal_sync_ts') && !localStorage.getItem('gcal_meetings')) return; // nunca conectado (o desconectado)
-        const hourStart = new Date(now); hourStart.setMinutes(0, 0, 0);
         const lastSync = localStorage.getItem('gcal_sync_ts');
-        if (lastSync && new Date(lastSync) >= hourStart) return;                 // ya se sincronizó en esta hora
-        const hourKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}-${h}`;
-        if (localStorage.getItem('gcal_prompt_hour') === hourKey) return;         // ya se preguntó en esta hora
+        if (lastSync && now - new Date(lastSync) < GCAL_PROMPT_EVERY_MS) return;  // sincronizó hace menos de 4 h
+        const lastAsk = parseInt(localStorage.getItem('gcal_prompt_ts') || '0', 10);
+        if (lastAsk && now.getTime() - lastAsk < GCAL_PROMPT_EVERY_MS) return;     // ya se preguntó hace menos de 4 h
         const box = document.getElementById('gcal-sync-prompt');
         if (!box.classList.contains('hidden')) return;
         if (alertOpen) return;                                                    // hay un aviso de tarea/reunión en pantalla
         if (document.querySelector('.modal:not(.hidden)')) return;                // no interrumpir un formulario abierto
-        localStorage.setItem('gcal_prompt_hour', hourKey);
+        localStorage.setItem('gcal_prompt_ts', String(now.getTime()));
         const hm = now.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
         document.getElementById('gcal-prompt-msg').textContent = `Actualiza tus reuniones desde Google Calendar · ${hm}`;
         let last = 'Aún no se ha sincronizado.';
